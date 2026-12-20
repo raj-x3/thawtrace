@@ -19,4 +19,4 @@ capabilities = "CAPABILITY_IAM"
 confirm_changeset = false
 resolve_s3 = true
 fail_on_empty_changeset = false
-parameter_overrides = "CallbackUrl=\"http://localhost:3100/auth/callback\" LogoutUrl=\"http://localhost:3100/app\" CorsOrigin=\"http://localhost:3100\""
+parameter_overrides = "CallbackUrl=\"https://thawtrace.vercel.app/auth/callback,http://localhost:3100/auth/callback\" LogoutUrl=\"https://thawtrace.vercel.app/app,http://localhost:3100/app\" CorsOrigin=\"https://thawtrace.vercel.app,http://localhost:3100\""
