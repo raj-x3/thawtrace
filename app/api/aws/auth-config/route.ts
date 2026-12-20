@@ -1,3 +1,5 @@
+import { NextRequest } from "next/server";
+
 export type PublicAuthConfig = {
   enabled: boolean;
   domain: string;
@@ -7,19 +9,30 @@ export type PublicAuthConfig = {
   scope: string;
 };
 
+function resolveOrigin(req: NextRequest): string {
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const host =
+    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+    req.headers.get("host")?.trim();
+  if (proto && host) return `${proto}://${host}`;
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  return req.nextUrl.origin;
+}
+
 /**
  * Returns non-secret public Cognito OAuth PKCE parameters configured on the server.
- * Never returns THAWTRACE_GATEWAY_URL or any AWS credentials.
+ * Automatically derives redirect/logout URIs from the request origin (Vercel or localhost)
+ * unless explicitly overridden by env vars. Never exposes THAWTRACE_GATEWAY_URL or IAM credentials.
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const origin = resolveOrigin(req);
   const domain = process.env.THAWTRACE_COGNITO_DOMAIN?.trim() || "";
   const clientId = process.env.THAWTRACE_COGNITO_CLIENT_ID?.trim() || "";
   const redirectUri =
     process.env.THAWTRACE_COGNITO_REDIRECT_URI?.trim() ||
-    "http://localhost:3100/auth/callback";
+    `${origin}/auth/callback`;
   const logoutUri =
-    process.env.THAWTRACE_COGNITO_LOGOUT_URI?.trim() ||
-    "http://localhost:3100/app";
+    process.env.THAWTRACE_COGNITO_LOGOUT_URI?.trim() || `${origin}/app`;
   const scope =
     process.env.THAWTRACE_COGNITO_SCOPE?.trim() ||
     "openid email profile thawtrace/workspace";

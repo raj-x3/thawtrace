@@ -33,6 +33,19 @@ npx tsx --test tests/engines.test.ts
 npm run build
 ```
 
+## Deploy to Vercel
+
+THAWTRACE runs in **DEMO MODE** out of the box on Vercel with zero environment variables required.
+
+1. Import `https://github.com/raj-x3/thawtrace` in Vercel (`vercel.json` configures `npm ci` + `npm run build` for Next.js SSR).
+2. *(Optional — to enable **AWS CONNECTED MODE**)* Add these **Server-Side Environment Variables** in Vercel Project Settings:
+   - `THAWTRACE_GATEWAY_URL` — Deployed API Gateway `Endpoint` (no trailing slash)
+   - `THAWTRACE_COGNITO_DOMAIN` — Deployed `CognitoDomain`
+   - `THAWTRACE_COGNITO_CLIENT_ID` — Deployed `UserPoolClientId`
+   - `THAWTRACE_COGNITO_SCOPE` — `openid email profile thawtrace/workspace`
+   - *(Redirect & logout URIs are automatically derived from your Vercel deployment URL.)*
+3. Update the AWS SAM stack parameters (`CallbackUrl`, `LogoutUrl`, `CorsOrigin` in `aws/samconfig.toml`) to include your `https://<your-app>.vercel.app` domain and re-run `sam deploy`.
+
 ## AWS Deployment
 
 THAWTRACE includes a deployable AWS SAM serverless backend in [`aws/`](./aws/):

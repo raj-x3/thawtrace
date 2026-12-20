@@ -4,20 +4,17 @@ Description: THAWTRACE serverless backend (API Gateway HTTP API, Cognito PKCE, L
 
 Parameters:
   CallbackUrl:
-    Type: String
+    Type: CommaDelimitedList
     Default: http://localhost:3100/auth/callback
-    AllowedPattern: 'https?://.+'
-    Description: OAuth callback URL for the THAWTRACE frontend
+    Description: Comma-separated OAuth callback URLs (e.g. Vercel + localhost)
   LogoutUrl:
-    Type: String
+    Type: CommaDelimitedList
     Default: http://localhost:3100/app
-    AllowedPattern: 'https?://.+'
-    Description: OAuth logout redirect URL for the THAWTRACE frontend
+    Description: Comma-separated OAuth logout redirect URLs
   CorsOrigin:
-    Type: String
+    Type: CommaDelimitedList
     Default: http://localhost:3100
-    AllowedPattern: 'https?://[^/]+'
-    Description: Allowed CORS origin for API Gateway HTTP API
+    Description: Comma-separated allowed CORS origins for API Gateway & S3
   DomainPrefix:
     Type: String
     Default: ''
@@ -89,8 +86,8 @@ Resources:
         - ALLOW_USER_PASSWORD_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
       SupportedIdentityProviders: [COGNITO]
-      CallbackURLs: [!Ref CallbackUrl]
-      LogoutURLs: [!Ref LogoutUrl]
+      CallbackURLs: !Ref CallbackUrl
+      LogoutURLs: !Ref LogoutUrl
       PreventUserExistenceErrors: ENABLED
 
   UserPoolDomain:
@@ -107,7 +104,7 @@ Resources:
         ThrottlingRateLimit: 10
         DetailedMetricsEnabled: false
       CorsConfiguration:
-        AllowOrigins: [!Ref CorsOrigin]
+        AllowOrigins: !Ref CorsOrigin
         AllowMethods: [GET, POST, OPTIONS]
         AllowHeaders: [Authorization, Content-Type]
       Auth:
@@ -150,7 +147,7 @@ Resources:
               SSEAlgorithm: AES256
       CorsConfiguration:
         CorsRules:
-          - AllowedOrigins: [!Ref CorsOrigin]
+          - AllowedOrigins: !Ref CorsOrigin
             AllowedMethods: [GET, PUT]
             AllowedHeaders: ['*']
             MaxAge: 300

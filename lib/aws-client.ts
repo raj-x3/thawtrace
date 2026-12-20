@@ -46,12 +46,14 @@ export async function getAuthConfig(): Promise<PublicAuthConfig> {
     if (!res.ok) throw new Error();
     return (await res.json()) as PublicAuthConfig;
   } catch {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
     return {
       enabled: false,
       domain: "",
       clientId: "",
-      redirectUri: "http://localhost:3100/auth/callback",
-      logoutUri: "http://localhost:3100/app",
+      redirectUri: `${origin}/auth/callback`,
+      logoutUri: `${origin}/app`,
       scope: "openid email profile thawtrace/workspace",
     };
   }
