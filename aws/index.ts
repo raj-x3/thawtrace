@@ -48,8 +48,18 @@ const wrap =
   (run: (pk: string, e: Event, body: unknown) => Promise<unknown>) =>
   async (e: Event) => {
     const jwt = e.requestContext.authorizer?.jwt,
-      sub = jwt?.claims.sub;
-    if (!sub || !jwt.scopes?.includes("thawtrace:workspace"))
+      sub = jwt?.claims.sub,
+      scopes =
+        jwt?.scopes ??
+        (typeof jwt?.claims.scope === "string"
+          ? jwt.claims.scope.split(/\s+/)
+          : []);
+    if (
+      !sub ||
+      !scopes.some(
+        (s) => s === "thawtrace/workspace" || s === "thawtrace:workspace",
+      )
+    )
       return respond(403, "Workspace scope required");
     if ((e.body?.length || 0) > 300000 || e.isBase64Encoded)
       return respond(413, "Request too large");
@@ -308,7 +318,20 @@ export const evidence = wrap(async (pk, e, b) => {
           Key,
           ResponseContentDisposition: "attachment",
         });
-  return { id, url: await getSignedUrl(store, cmd, { expiresIn: 120 }) };
+  return {
+    id,
+    url: await getSignedUrl(store, cmd, {
+      expiresIn: 120,
+      ...(input.operation === "put"
+        ? {
+            unhoistableHeaders: new Set([
+              "x-amz-checksum-sha256",
+              "if-none-match",
+            ]),
+          }
+        : {}),
+    }),
+  };
 });
 export const reports = wrap(async (pk, e, b) => {
   const { ship } = z.object({ ship: code }).parse(b),

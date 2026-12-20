@@ -16,10 +16,11 @@ Next.js Server-Side Proxy (SSR)
   ├── GET /api/aws/status          (checks THAWTRACE_GATEWAY_URL + optional Bearer /health probe)
   └── GET|POST /api/aws/[...path]  (allowlisted route proxy, 300 KB body cap, 15s timeout)
   │  Authorization: Bearer <JWT>
+  ├── Amazon Cognito (User Pool + public PKCE App Client + thawtrace/workspace Resource Server)
   ▼
 Amazon API Gateway (HTTP API v2)
-  │  JWT Authorizer (Issuer + Audience + thawtrace:workspace scope)
-  │  Throttling (20 burst / 10 RPS) + CloudWatch 5xx Alarm
+  │  JWT Authorizer (Cognito ap-southeast-2 Issuer + App Client Audience + thawtrace/workspace)
+  │  Throttling (20 burst / 10 RPS) + CloudWatch 5xx Alarm (DetailedMetricsEnabled: false)
   ▼
 AWS Lambda (Node.js 22, AWS SDK for JavaScript v3, JSON CloudWatch logs)
   ├── index.registry      → Shipments, Assets, Profiles, Assignments, Workspace, Health
@@ -31,9 +32,10 @@ AWS Lambda (Node.js 22, AWS SDK for JavaScript v3, JSON CloudWatch logs)
   ├── index.evidence      → Private S3 pre-signed PUT/GET URLs (120s expiry)
   └── index.reports       → Forensic JSON report generation to S3 + pre-signed GET URL
   │
-  ├── Amazon DynamoDB (single table: pk=sha256([iss, sub]), sk=kind#id, PITR + SSE enabled)
-  ├── Amazon S3 (private bucket, Block Public Access, versioning, AES-256, TLS-only policy)
-  └── Amazon SNS (encrypted topic for incident alerts & API Gateway 5xx CloudWatch alarm)
+  ├── Amazon DynamoDB (single table: pk=sha256([iss, sub]), sk=kind#id, SSE enabled, PITR off for MVP)
+  ├── Amazon S3 (private bucket, Block Public Access, versioning + 30d noncurrent lifecycle, AES-256, TLS-only)
+  ├── Amazon SNS (encrypted topic for incident alerts & API Gateway 5xx CloudWatch alarm)
+  └── Amazon CloudWatch (8 Lambda LogGroups with explicit 14-day retention)
 ```
 
 ---
@@ -44,10 +46,9 @@ AWS Lambda (Node.js 22, AWS SDK for JavaScript v3, JSON CloudWatch logs)
 - **pnpm** (or npm)
 - **AWS SAM CLI** (`sam --version`)
 - **AWS Account** with an IAM deployment role authorized to create CloudFormation/SAM stacks (API Gateway, Lambda, DynamoDB, S3, SNS, CloudWatch, IAM)
-- **OAuth 2.0 / OIDC Identity Provider** (e.g. Amazon Cognito) issuing JWT access tokens with:
-  - HTTPS `Issuer` URL
-  - Configured `Audience`
-  - Scope: `thawtrace:workspace`
+- **Amazon Cognito** (provisioned by `aws/template.yaml`) issuing OAuth 2.0 Authorization Code + PKCE JWT access tokens with:
+  - Email/password login (no SMS MFA)
+  - Resource Server `thawtrace` with scope `thawtrace/workspace`
 
 ---
 
@@ -57,7 +58,7 @@ AWS Lambda (Node.js 22, AWS SDK for JavaScript v3, JSON CloudWatch logs)
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `THAWTRACE_GATEWAY_URL` | For AWS mode | API Gateway endpoint output from SAM deploy (no trailing slash), e.g. `https://abc123.execute-api.us-east-1.amazonaws.com` |
+| `THAWTRACE_GATEWAY_URL` | For AWS mode | API Gateway endpoint output from SAM deploy (no trailing slash), e.g. `https://abc123.execute-api.ap-southeast-2.amazonaws.com` |
 
 No `NEXT_PUBLIC_*` AWS credentials, access keys, or secret keys are used or permitted.
 
@@ -92,7 +93,7 @@ No `NEXT_PUBLIC_*` AWS credentials, access keys, or secret keys are used or perm
    sam deploy --guided --capabilities CAPABILITY_IAM
    ```
 
-   Provide your OIDC `Issuer` (`https://...`) and `Audience` parameters when prompted.
+   Provide `CallbackUrl` and `LogoutUrl` if deploying to a domain other than `http://localhost:3000/app`.
 
 3. **Capture stack outputs:**
 
@@ -125,7 +126,7 @@ No `NEXT_PUBLIC_*` AWS credentials, access keys, or secret keys are used or perm
 
 ## API Contract
 
-All API Gateway endpoints require a valid JWT with scope `thawtrace:workspace`. Responses use `{ "data": T }` on HTTP `200` and `{ "error": string }` on `4xx`/`5xx`.
+All API Gateway endpoints require a valid Cognito JWT with scope `thawtrace/workspace`. Responses use `{ "data": T }` on HTTP `200` and `{ "error": string }` on `4xx`/`5xx`.
 
 | Method | Path | Request / Notes | Response `data` |
 | --- | --- | --- | --- |

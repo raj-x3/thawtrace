@@ -27,7 +27,16 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { seed, DB, analyze, Context, alerts, now } from "@/lib/core";
-import { checkAwsStatus, type AwsStatus } from "@/lib/aws-client";
+import {
+  checkAwsStatus,
+  getAuthConfig,
+  getSessionToken,
+  clearSessionToken,
+  startCognitoLogin,
+  buildCognitoLogoutUrl,
+  type AwsStatus,
+  type PublicAuthConfig,
+} from "@/lib/aws-client";
 import { Dashboard, Attention } from "@/components/dashboard";
 import { Records } from "@/components/records";
 import { Lab } from "@/components/lab";
@@ -96,10 +105,14 @@ export default function Home() {
       message: "Checking AWS configuration…",
     }),
     [awsToken, setAwsToken] = useState(""),
-    [testingAws, setTestingAws] = useState(false);
+    [testingAws, setTestingAws] = useState(false),
+    [authCfg, setAuthCfg] = useState<PublicAuthConfig | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    checkAwsStatus().then(setAwsStatus);
+    const token = getSessionToken();
+    if (token) setAwsToken(token);
+    checkAwsStatus(token).then(setAwsStatus);
+    getAuthConfig().then(setAuthCfg);
   }, []);
   useEffect(() => {
     const sync = () => {
@@ -393,10 +406,34 @@ export default function Home() {
                   storage. AWS credentials never reach the browser.
                 </p>
                 <div className="tools mb-3">
+                  {authCfg?.enabled && (
+                    <>
+                      <button
+                        className="primary"
+                        onClick={() => startCognitoLogin(authCfg)}
+                      >
+                        Sign in with Cognito (PKCE)
+                      </button>
+                      {awsToken && (
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            clearSessionToken();
+                            setAwsToken("");
+                            window.location.assign(
+                              buildCognitoLogoutUrl(authCfg),
+                            );
+                          }}
+                        >
+                          Sign out
+                        </button>
+                      )}
+                    </>
+                  )}
                   <input
                     type="password"
                     autoComplete="off"
-                    placeholder="Optional JWT Bearer token (in-memory only)"
+                    placeholder="Bearer JWT token (session / in-memory)"
                     value={awsToken}
                     onChange={(e) => setAwsToken(e.target.value)}
                   />

@@ -1,33 +1,124 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
+Description: THAWTRACE serverless backend (API Gateway HTTP API, Cognito PKCE, Lambda Node 22, DynamoDB, S3, SNS, CloudWatch)
+
 Parameters:
-  Issuer: {Type: String, AllowedPattern: 'https://.+'}
-  Audience: {Type: String}
+  CallbackUrl:
+    Type: String
+    Default: http://localhost:3100/auth/callback
+    AllowedPattern: 'https?://.+'
+    Description: OAuth callback URL for the THAWTRACE frontend
+  LogoutUrl:
+    Type: String
+    Default: http://localhost:3100/app
+    AllowedPattern: 'https?://.+'
+    Description: OAuth logout redirect URL for the THAWTRACE frontend
+  CorsOrigin:
+    Type: String
+    Default: http://localhost:3100
+    AllowedPattern: 'https?://[^/]+'
+    Description: Allowed CORS origin for API Gateway HTTP API
+  DomainPrefix:
+    Type: String
+    Default: ''
+    Description: Optional custom Cognito Hosted UI domain prefix (leave blank for thawtrace-<AccountId>)
+
+Conditions:
+  HasDomainPrefix: !Not [!Equals [!Ref DomainPrefix, '']]
+
 Globals:
   Function:
     Runtime: nodejs22.x
     MemorySize: 512
     Timeout: 20
     CodeUri: dist/
-    LoggingConfig: {LogFormat: JSON}
+    LoggingConfig:
+      LogFormat: JSON
     Environment:
       Variables:
         TABLE: !Ref Records
         BUCKET: !Ref Evidence
         TOPIC: !Ref Notifications
+
 Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-users'
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: 'OFF'
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  ResourceServer:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      Identifier: thawtrace
+      Name: THAWTRACE API
+      Scopes:
+        - ScopeName: workspace
+          ScopeDescription: Access THAWTRACE workspace APIs
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn: ResourceServer
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub '${AWS::StackName}-web'
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+        - thawtrace/workspace
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Ref CallbackUrl]
+      LogoutURLs: [!Ref LogoutUrl]
+      PreventUserExistenceErrors: ENABLED
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !If [HasDomainPrefix, !Ref DomainPrefix, !Sub 'thawtrace-${AWS::AccountId}']
+
   Gateway:
     Type: AWS::Serverless::HttpApi
     Properties:
-      DefaultRouteSettings: {ThrottlingBurstLimit: 20, ThrottlingRateLimit: 10, DetailedMetricsEnabled: true}
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+        DetailedMetricsEnabled: false
+      CorsConfiguration:
+        AllowOrigins: [!Ref CorsOrigin]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [Authorization, Content-Type]
       Auth:
         DefaultAuthorizer: Identity
         Authorizers:
           Identity:
             IdentitySource: '$request.header.Authorization'
             JwtConfiguration:
-              issuer: !Ref Issuer
-              audience: [!Ref Audience]
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+              audience: [!Ref UserPoolClient]
+
   Records:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -38,16 +129,40 @@ Resources:
       KeySchema:
         - {AttributeName: pk, KeyType: HASH}
         - {AttributeName: sk, KeyType: RANGE}
-      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
-      SSESpecification: {SSEEnabled: true}
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+
   Evidence:
     Type: AWS::S3::Bucket
     Properties:
-      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
-      VersioningConfiguration: {Status: Enabled}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
       BucketEncryption:
         ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!Ref CorsOrigin]
+            AllowedMethods: [GET, PUT]
+            AllowedHeaders: ['*']
+            MaxAge: 300
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldVersionsAndAbortedUploads
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
   EvidencePolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
@@ -64,10 +179,12 @@ Resources:
               - !Sub '${Evidence.Arn}/*'
             Condition:
               Bool: {'aws:SecureTransport': 'false'}
+
   Notifications:
     Type: AWS::SNS::Topic
     Properties:
       KmsMasterKeyId: alias/aws/sns
+
   ApiErrors:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -80,6 +197,7 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       AlarmActions: [!Ref Notifications]
+
   Registry:
     Type: AWS::Serverless::Function
     Properties:
@@ -97,6 +215,7 @@ Resources:
         Asset: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /assets, Method: POST}}
         Profiles: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /profiles, Method: POST}}
         Assign: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /assignments, Method: POST}}
+
   Readings:
     Type: AWS::Serverless::Function
     Properties:
@@ -107,6 +226,7 @@ Resources:
       Events:
         Read: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: '/shipments/{id}/readings', Method: GET}}
         Import: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /readings/import, Method: POST}}
+
   Incidents:
     Type: AWS::Serverless::Function
     Properties:
@@ -118,6 +238,7 @@ Resources:
       Events:
         Read: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /incidents, Method: GET}}
         Create: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /incidents, Method: POST}}
+
   Cascade:
     Type: AWS::Serverless::Function
     Properties:
@@ -125,6 +246,7 @@ Resources:
       Policies: [{DynamoDBReadPolicy: {TableName: !Ref Records}}]
       Events:
         Read: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: '/incidents/{id}/cascade', Method: GET}}
+
   SensorTrust:
     Type: AWS::Serverless::Function
     Properties:
@@ -132,6 +254,7 @@ Resources:
       Policies: [{DynamoDBReadPolicy: {TableName: !Ref Records}}]
       Events:
         Evaluate: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /sensortrust, Method: POST}}
+
   Custody:
     Type: AWS::Serverless::Function
     Properties:
@@ -142,27 +265,96 @@ Resources:
       Events:
         Read: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: '/shipments/{id}/custody', Method: GET}}
         Add: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /custody-events, Method: POST}}
+
   EvidenceApi:
     Type: AWS::Serverless::Function
     Properties:
       Handler: index.evidence
       Policies:
-        - Statement: [{Effect: Allow, Action: ['s3:PutObject','s3:GetObject'], Resource: !Sub '${Evidence.Arn}/originals/*'}]
+        - Statement: [{Effect: Allow, Action: ['s3:PutObject', 's3:GetObject'], Resource: !Sub '${Evidence.Arn}/originals/*'}]
       Events:
         Sign: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /evidence/presign, Method: POST}}
+
   Reports:
     Type: AWS::Serverless::Function
     Properties:
       Handler: index.reports
       Policies:
         - DynamoDBReadPolicy: {TableName: !Ref Records}
-        - Statement: [{Effect: Allow, Action: ['s3:PutObject','s3:GetObject'], Resource: !Sub '${Evidence.Arn}/reports/*'}]
+        - Statement: [{Effect: Allow, Action: ['s3:PutObject', 's3:GetObject'], Resource: !Sub '${Evidence.Arn}/reports/*'}]
       Events:
         Create: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /reports, Method: POST}}
+
+  RegistryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Registry}'
+      RetentionInDays: 14
+
+  ReadingsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Readings}'
+      RetentionInDays: 14
+
+  IncidentsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Incidents}'
+      RetentionInDays: 14
+
+  CascadeLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Cascade}'
+      RetentionInDays: 14
+
+  SensorTrustLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${SensorTrust}'
+      RetentionInDays: 14
+
+  CustodyLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Custody}'
+      RetentionInDays: 14
+
+  EvidenceApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${EvidenceApi}'
+      RetentionInDays: 14
+
+  ReportsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Reports}'
+      RetentionInDays: 14
+
 Outputs:
   Endpoint:
     Description: API Gateway HTTP API endpoint (set as THAWTRACE_GATEWAY_URL on Next.js server)
     Value: !Sub 'https://${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  Region:
+    Description: Deployed AWS region
+    Value: !Ref AWS::Region
+  UserPoolId:
+    Description: Amazon Cognito User Pool ID
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Amazon Cognito public App Client ID (PKCE)
+    Value: !Ref UserPoolClient
+  CognitoIssuerUrl:
+    Description: Cognito JWT Issuer URL
+    Value: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}'
+  CognitoDomain:
+    Description: Cognito Hosted UI domain URL
+    Value: !Sub 'https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com'
+  CognitoScope:
+    Description: Custom API OAuth scope
+    Value: thawtrace/workspace
   TableName:
     Description: DynamoDB single-table name
     Value: !Ref Records

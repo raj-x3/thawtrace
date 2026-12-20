@@ -1,9 +1,9 @@
 # Non-secret AWS SAM deployment configuration for THAWTRACE.
-# Fill in your confirmed AWS region and OIDC Issuer/Audience before running `sam deploy`.
 version = 0.1
 
 [default.global.parameters]
 stack_name = "thawtrace"
+region = "ap-southeast-2"
 
 [default.build.parameters]
 cached = true
@@ -14,9 +14,9 @@ lint = true
 
 [default.deploy.parameters]
 stack_name = "thawtrace"
+region = "ap-southeast-2"
 capabilities = "CAPABILITY_IAM"
-confirm_changeset = true
+confirm_changeset = false
 resolve_s3 = true
 fail_on_empty_changeset = false
-# region = "us-east-1" # Set to your confirmed AWS account region before deploy
-# parameter_overrides = "Issuer=\"https://your-oidc-issuer\" Audience=\"your-client-id\""
+parameter_overrides = "CallbackUrl=\"http://localhost:3100/auth/callback\" LogoutUrl=\"http://localhost:3100/app\" CorsOrigin=\"http://localhost:3100\""

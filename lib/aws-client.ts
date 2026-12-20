@@ -15,6 +15,85 @@ export type AwsStatus = {
   message: string;
 };
 
+export type PublicAuthConfig = {
+  enabled: boolean;
+  domain: string;
+  clientId: string;
+  redirectUri: string;
+  logoutUri: string;
+  scope: string;
+};
+
+const VERIFIER_KEY = "thawtrace_pkce_verifier";
+const STATE_KEY = "thawtrace_pkce_state";
+const TOKEN_KEY = "thawtrace_cognito_token";
+
+export function getSessionToken(): string {
+  if (typeof window === "undefined") return "";
+  return sessionStorage.getItem(TOKEN_KEY) || "";
+}
+
+export function clearSessionToken() {
+  if (typeof window === "undefined") return;
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(VERIFIER_KEY);
+  sessionStorage.removeItem(STATE_KEY);
+}
+
+export async function getAuthConfig(): Promise<PublicAuthConfig> {
+  try {
+    const res = await fetch("/api/aws/auth-config", { cache: "no-store" });
+    if (!res.ok) throw new Error();
+    return (await res.json()) as PublicAuthConfig;
+  } catch {
+    return {
+      enabled: false,
+      domain: "",
+      clientId: "",
+      redirectUri: "http://localhost:3100/auth/callback",
+      logoutUri: "http://localhost:3100/app",
+      scope: "openid email profile thawtrace/workspace",
+    };
+  }
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let str = "";
+  for (const b of bytes) str += String.fromCharCode(b);
+  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export async function startCognitoLogin(cfg: PublicAuthConfig) {
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+  const state = base64Url(crypto.getRandomValues(new Uint8Array(16)));
+  const challengeBytes = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
+  );
+  const challenge = base64Url(challengeBytes);
+
+  sessionStorage.setItem(VERIFIER_KEY, verifier);
+  sessionStorage.setItem(STATE_KEY, state);
+
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: cfg.clientId,
+    redirect_uri: cfg.redirectUri,
+    scope: cfg.scope,
+    state,
+    code_challenge_method: "S256",
+    code_challenge: challenge,
+  });
+  window.location.assign(`${cfg.domain}/oauth2/authorize?${params.toString()}`);
+}
+
+export function buildCognitoLogoutUrl(cfg: PublicAuthConfig): string {
+  const params = new URLSearchParams({
+    client_id: cfg.clientId,
+    logout_uri: cfg.logoutUri,
+  });
+  return `${cfg.domain}/logout?${params.toString()}`;
+}
+
 type ApiResponse<T> = { data: T } | { error: string };
 
 /**
